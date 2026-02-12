@@ -19,6 +19,7 @@ import 'services/metadata_service.dart';
 import 'services/suggestion_service.dart';
 import 'package:clerk_flutter/clerk_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'widgets/user_growth_chart.dart';
 import 'package:flutter/services.dart' show MethodChannel, SystemNavigator;
 import 'services/classification_service.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -184,7 +185,7 @@ class _MyAppState extends State<MyApp> {
         routes: {
           '/login': (context) => const AuthGate(),
         },
-        title: 'Link Saver',
+        title: 'I_Like_It',
         theme: ThemeData(
           useMaterial3: true,
           colorScheme: lightScheme,
@@ -278,12 +279,19 @@ class _AdminCheckWrapperState extends State<_AdminCheckWrapper> {
     try {
       print('[DEBUG] Checking admin status for user: ${widget.userId}');
       
-      // Query user_mapping table for admin status
+      // Query user_mapping table for admin status with timeout
       final result = await supabase
           .from('user_mapping')
           .select('is_admin')
           .eq('clerk_user_id', widget.userId)
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () {
+              print('[WARN] Admin check timed out, defaulting to non-admin');
+              return null;
+            },
+          );
       
       if (result != null) {
         final isAdmin = result['is_admin'] as bool? ?? false;
@@ -345,31 +353,50 @@ class _EnsureUserMappingState extends State<_EnsureUserMapping> {
   }
 
   Future<void> _ensure() async {
-    // Ensure mapping is created even on slower networks/devices
-    for (int attempt = 0; attempt < 3; attempt++) {
-      try {
-        final user = ClerkAuth.of(context).user;
-        if (user == null) break;
-        
-        // Get user email for easy identification in dashboard
-        final email = user.emailAddresses?.isNotEmpty == true
-            ? user.emailAddresses!.first.emailAddress
-            : null;
-        
-        final result = await supabase
-            .from('user_mapping')
-            .upsert({
-              'clerk_user_id': user.id,
-              'supabase_user_id': user.id,
-              'email': email, // Store email for easy identification
-              'is_admin': false, // Default new users to non-admin
-            })
-            .select()
-            .maybeSingle();
-        if (result != null) break;
-      } catch (e) {
-        await Future<void>.delayed(const Duration(milliseconds: 350));
+    // Optimized: Check if user exists first to avoid unnecessary retries
+    try {
+      final user = ClerkAuth.of(context).user;
+      if (user == null) {
+        if (mounted) setState(() => _done = true);
+        return;
       }
+      
+      // Check if mapping already exists
+      final existing = await supabase
+          .from('user_mapping')
+          .select('clerk_user_id')
+          .eq('clerk_user_id', user.id)
+          .maybeSingle();
+      
+      if (existing != null) {
+        // User already exists, skip creation
+        if (mounted) setState(() => _done = true);
+        return;
+      }
+      
+      // Create new mapping with retry logic
+      final email = user.emailAddresses?.isNotEmpty == true
+          ? user.emailAddresses!.first.emailAddress
+          : null;
+      
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          await supabase
+              .from('user_mapping')
+              .insert({
+                'clerk_user_id': user.id,
+                'supabase_user_id': user.id,
+                'email': email,
+                'is_admin': false,
+              });
+          break; // Success, exit retry loop
+        } catch (e) {
+          if (attempt == 2) print('[ERROR] Failed to create user mapping after 3 attempts: $e');
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      }
+    } catch (e) {
+      print('[ERROR] User mapping check failed: $e');
     }
     if (mounted) setState(() => _done = true);
   }
@@ -393,9 +420,9 @@ class _SignedOutGateState extends State<_SignedOutGate> {
   @override
   void initState() {
     super.initState();
-    // Delay showing auth UI to allow for auto-login/session restoration
-    // Increased to 7s to observe the 5-6s loading time reported by user
-    Future.delayed(const Duration(milliseconds: 7000), () {
+    // Brief delay to allow for auto-login/session restoration
+    // Reduced from 7s to 100ms for better UX
+    Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) {
         setState(() => _showAuth = true);
       }
@@ -483,7 +510,7 @@ class _SignedOutGateState extends State<_SignedOutGate> {
                             children: [
                               const Text('Welcome to', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textMuted)),
                               const SizedBox(height: 4),
-                              const Text('Link Saver', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
+                              const Text('I_Like_It', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
                               const SizedBox(height: 16),
                               if (hasPendingShare) ...[
                                 const Text(
@@ -553,10 +580,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
   List<Map<String, dynamic>> _recentSaves = [];
   List<Map<String, dynamic>> _topSources = [];
   List<Map<String, dynamic>> _popularFolders = [];
-  List<Map<String, dynamic>> _newUsersSeries = [];
-  List<Map<String, dynamic>> _allUsersData = [];
-  String? _newUsersSelection;
-  String _userActivityRange = 'Last 7 Days';
+
 
 
 
@@ -575,8 +599,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       final recentLinksF = supabase.from('saved_links').select('id, url, title, created_at, user_id').order('created_at', ascending: false).limit(10);
       final activeLinksF = supabase.from('saved_links').select('user_id, created_at').gte('created_at', since24h);
       final activeFoldersF = supabase.from('folders').select('user_id, created_at').gte('created_at', since24h);
-      final since1y = now.subtract(const Duration(days: 365)).toIso8601String();
-      final newUsersF = supabase.from('user_mapping').select('clerk_user_id, created_at').gte('created_at', since1y);
 
       final results = await Future.wait([
         usersF,
@@ -585,7 +607,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         recentLinksF,
         activeLinksF,
         activeFoldersF,
-        newUsersF,
+
       ]).timeout(const Duration(seconds: 15));
 
       final users = List<Map<String, dynamic>>.from(results[0] as List);
@@ -594,7 +616,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       final recentLinks = List<Map<String, dynamic>>.from(results[3] as List);
       final activeLinks = List<Map<String, dynamic>>.from(results[4] as List);
       final activeFolders = List<Map<String, dynamic>>.from(results[5] as List);
-      final newUsers = List<Map<String, dynamic>>.from(results[6] as List);
+      // final newUsers = List<Map<String, dynamic>>.from(results[6] as List);
 
       // KPIs
       final totalUsers = users.length;
@@ -684,27 +706,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
 
 
-      // Store all user data for dynamic range filtering
-      final allUsers = List<Map<String, dynamic>>.from(newUsers);
-      
-      // New users last 30 days (daily counts) - default
-      final byDay = <String, int>{};
-      for (int i = 0; i < 30; i++) {
-        final d = now.subtract(Duration(days: i));
-        final key = '${d.year}-${_two(d.month)}-${_two(d.day)}';
-        byDay[key] = 0;
-      }
-      for (final u in allUsers) {
-        final dt = _parseCreatedAtFlexible(u['created_at']);
-        if (dt == null) continue;
-        final key = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
-        if (byDay.containsKey(key)) {
-          byDay[key] = (byDay[key] ?? 0) + 1;
-        }
-      }
-      final sortedDays = byDay.entries.toList()
-        ..sort((a, b) => a.key.compareTo(b.key));
-      final newUsersSeries = sortedDays.map((e) => {'date': e.key, 'value': e.value}).toList();
+
 
       if (!mounted) return;
       setState(() {
@@ -715,8 +717,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         _recentSaves = recent;
         _topSources = topSourcesList;
         _popularFolders = popularFoldersList;
-        _newUsersSeries = newUsersSeries;
-        _allUsersData = allUsers;
+
         _loading = false;
       });
     } catch (e) {
@@ -738,7 +739,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading && _allUsersData.isEmpty) {
+    if (_loading && _totalUsers == 0) {
        // Only show skeleton if we have no data at all
        return Scaffold(
          body: const _DashboardSkeleton(),
@@ -824,26 +825,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      _SectionCard(
-                        title: 'User Activity',
-                        subtitle: 'New user registrations over time',
-                        child: _UserActivitySection(
-                          allUsersData: _allUsersData,
-                          selectedRange: _userActivityRange,
-                          onRangeChanged: (range) {
-                            setState(() {
-                              _userActivityRange = range;
-                              _newUsersSelection = null;
-                            });
-                          },
-                          onPointTap: (p) {
-                            setState(() {
-                              _newUsersSelection = '${p['date']}: ${p['value']} users';
-                            });
-                          },
-                          selectedLabel: _newUsersSelection,
-                        ),
-                      ),
+                      const SizedBox(height: 20),
+                      const UserGrowthChart(),
                     ],
                   ),
                 ),
@@ -1067,15 +1050,12 @@ class _ContentInsightsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 1. Chart (Donut)
-        Center(
-          child: SizedBox(
-            height: 240,
-            width: 240,
-            child: _PieChart(items: popularFolders, showLegend: false),
-          ),
+        // 1. Chart (Donut) with Legend
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 500),
+          child: _PieChart(items: popularFolders, showLegend: true),
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: 24),
         
         // 2. Analytics Table
         _InsightsTable(
@@ -1303,509 +1283,70 @@ class _RecentSavesList extends StatelessWidget {
   }
 }
 
-class _UserActivitySection extends StatelessWidget {
-  final List<Map<String, dynamic>> allUsersData;
-  final String selectedRange;
-  final ValueChanged<String> onRangeChanged;
-  final ValueChanged<Map<String, dynamic>> onPointTap;
-  final String? selectedLabel;
-
-  const _UserActivitySection({
-    required this.allUsersData,
-    required this.selectedRange,
-    required this.onRangeChanged,
-    required this.onPointTap,
-    this.selectedLabel,
-  });
-
-  List<Map<String, dynamic>> _calculateSeriesForRange(String range) {
-    final now = DateTime.now();
-    
-    int days;
-    String periodType;
-    if (range == 'Last 7 Days') {
-      days = 7;
-      periodType = 'day';
-    } else if (range == 'Last Month') {
-      days = 30;
-      periodType = 'day';
-    } else { // Last Year
-      days = 12;
-      periodType = 'month';
-    }
-
-    if (periodType == 'day') {
-      final byDay = <String, int>{};
-      for (int i = 0; i < days; i++) {
-        final d = now.subtract(Duration(days: i));
-        final key = '${d.year}-${_two(d.month)}-${_two(d.day)}';
-        byDay[key] = 0;
-      }
-      for (final u in allUsersData) {
-        final dt = _parseCreatedAtFlexible(u['created_at']);
-        if (dt == null) continue;
-        final key = '${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
-        if (byDay.containsKey(key)) {
-          byDay[key] = (byDay[key] ?? 0) + 1;
-        }
-      }
-      final sortedDays = byDay.entries.toList()
-        ..sort((a, b) => a.key.compareTo(b.key));
-      return sortedDays.map((e) => {'date': e.key, 'value': e.value}).toList();
-    } else {
-      final byMonth = <String, int>{};
-      for (int i = 0; i < days; i++) {
-        final d = now.subtract(Duration(days: i * 30));
-        final key = '${d.year}-${_two(d.month)}';
-        byMonth[key] = 0;
-      }
-      for (final u in allUsersData) {
-        final dt = _parseCreatedAtFlexible(u['created_at']);
-        if (dt == null) continue;
-        final key = '${dt.year}-${_two(dt.month)}';
-        if (byMonth.containsKey(key)) {
-          byMonth[key] = (byMonth[key] ?? 0) + 1;
-        }
-      }
-      final sortedMonths = byMonth.entries.toList()
-        ..sort((a, b) => a.key.compareTo(b.key));
-      return sortedMonths.map((e) => {'date': e.key, 'value': e.value}).toList();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final series = _calculateSeriesForRange(selectedRange);
-    final totalNewUsers = series.fold<int>(0, (sum, e) => sum + ((e['value'] ?? 0) as int));
-    
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'New Users',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '+$totalNewUsers',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.divider),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: DropdownButton<String>(
-                value: selectedRange,
-                underline: const SizedBox(),
-                isDense: true,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                items: const [
-                  DropdownMenuItem(value: 'Last 7 Days', child: Text('Last 7 Days')),
-                  DropdownMenuItem(value: 'Last Month', child: Text('Last Month')),
-                  DropdownMenuItem(value: 'Last Year', child: Text('Last Year')),
-                ],
-                onChanged: (value) {
-                  if (value != null) onRangeChanged(value);
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        _UserActivityChart(series: series, range: selectedRange, onPointTap: onPointTap),
-        if (selectedLabel != null && selectedLabel!.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.iconSurface,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, size: 16, color: AppColors.textMuted),
-                const SizedBox(width: 8),
-                Text(
-                  selectedLabel!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _UserActivityChart extends StatelessWidget {
-  final List<Map<String, dynamic>> series;
-  final String range;
-  final ValueChanged<Map<String, dynamic>> onPointTap;
-
-  const _UserActivityChart({
-    required this.series,
-    required this.range,
-    required this.onPointTap,
-  });
-
-  String _formatDateLabel(String date, String range) {
-    try {
-      if (range == 'Last Year') {
-        final parts = date.split('-');
-        if (parts.length >= 2) {
-          final month = int.tryParse(parts[1]) ?? 1;
-          const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-          return monthNames[month - 1];
-        }
-        return date;
-      } else {
-        // For day-based ranges, parse the date string properly
-        final parts = date.split('-');
-        if (parts.length >= 3) {
-          final year = int.tryParse(parts[0]) ?? DateTime.now().year;
-          final month = int.tryParse(parts[1]) ?? 1;
-          final day = int.tryParse(parts[2]) ?? 1;
-          
-          // Format as "DD/MM" or "DD Mon" for better readability
-          final monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-          if (range == 'Last 7 Days') {
-            return '$day ${monthNames[month - 1]}';
-          } else {
-            return '$day/$month';
-          }
-        }
-        return date;
-      }
-    } catch (_) {
-      return date;
-    }
-  }
-
-  List<int> _calculateYAxisLabels(int max) {
-    if (max == 0) return [0, 1, 2, 3, 4];
-    
-    // Smart scaling for better visualization
-    int step;
-    if (max <= 5) {
-      step = 1;
-    } else if (max <= 20) {
-      step = ((max / 4).ceil()).clamp(1, 5);
-    } else if (max <= 100) {
-      step = ((max / 4).ceil() / 5).ceil() * 5; // Round to nearest 5
-    } else if (max <= 1000) {
-      step = ((max / 4).ceil() / 10).ceil() * 10; // Round to nearest 10
-    } else {
-      step = ((max / 4).ceil() / 100).ceil() * 100; // Round to nearest 100
-    }
-    
-    final labels = <int>[];
-    for (int i = 0; i <= 4; i++) {
-      labels.add(i * step);
-    }
-    // Ensure the max value is included or close to it
-    if (labels.last < max) {
-      labels[4] = ((max / step).ceil() * step);
-    }
-    return labels;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (series.isEmpty) {
-      return const _EmptyMetricState(message: 'No user activity recorded yet.');
-    }
-    final max = series.map((e) => (e['value'] as int)).fold<int>(0, (prev, val) => val > prev ? val : prev);
-    // Calculate Y-axis labels first to get the proper max
-    final yAxisLabels = _calculateYAxisLabels(max);
-    // Use the max from Y-axis labels for consistent scaling
-    final maxValue = yAxisLabels.isNotEmpty ? yAxisLabels.last : (max == 0 ? 1 : max);
-    const chartHeight = 220.0;
-
-    return SizedBox(
-      height: chartHeight + 60,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Y-axis labels
-          SizedBox(
-            width: 35,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: yAxisLabels.reversed
-                  .map((v) => SizedBox(
-                        height: chartHeight / 4,
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: Text(
-                              '$v',
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: AppColors.textMuted,
-                                    fontSize: 10,
-                                  ),
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                        ),
-                      ))
-                  .toList(),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Chart area
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: chartHeight,
-                  width: double.infinity,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      return TweenAnimationBuilder<double>(
-                        duration: const Duration(milliseconds: 600),
-                        curve: Curves.easeOutCubic,
-                        tween: Tween<double>(begin: 0.0, end: 1.0),
-                        builder: (context, t, _) {
-                          return CustomPaint(
-                            painter: _LineChartPainter(
-                              series: series,
-                              maxValue: maxValue,
-                              progress: t,
-                            ),
-                            size: Size(constraints.maxWidth, chartHeight),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                // X-axis labels - show more labels for better readability
-                SizedBox(
-                  height: 32,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Calculate how many labels we can fit
-                      final labelCount = series.length <= 7 ? series.length : 
-                                       (series.length <= 14 ? (series.length / 2).ceil() : 5);
-                      final step = series.length > 1 ? (series.length - 1) / (labelCount - 1) : 1;
-                      
-                      return Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: List.generate(labelCount, (index) {
-                          final dataIndex = (index * step).round().clamp(0, series.length - 1);
-                          final dateLabel = _formatDateLabel(series[dataIndex]['date'], range);
-                          return Flexible(
-                            child: Text(
-                              dateLabel,
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: AppColors.textMuted,
-                                    fontSize: 9,
-                                  ),
-                              textAlign: index == 0 ? TextAlign.left : 
-                                        index == labelCount - 1 ? TextAlign.right : TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          );
-                        }),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LineChartPainter extends CustomPainter {
-  final List<Map<String, dynamic>> series;
-  final int maxValue;
-  final double progress; // 0..1 line draw animation
-
-  _LineChartPainter({
-    required this.series,
-    required this.maxValue,
-    required this.progress,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (series.isEmpty || maxValue <= 0) return;
-    
-    final chartHeight = size.height;
-    final chartWidth = size.width;
-    final paddingTop = 25.0; // Increased for value labels
-    final paddingBottom = 5.0;
-    final paddingLeft = 2.0; // Small left padding for alignment
-    final paddingRight = 2.0;
-    final usableHeight = chartHeight - paddingTop - paddingBottom;
-    final usableWidth = chartWidth - paddingLeft - paddingRight;
-    
-    // Calculate step for X-axis - ensure proper spacing
-    final stepX = series.length > 1 
-        ? usableWidth / (series.length - 1) 
-        : usableWidth / 2;
-
-    // Calculate actual max from Y-axis labels (for proper alignment)
-    final yAxisMax = maxValue;
-    final yAxisStep = yAxisMax / 4;
-    
-    // Draw gridlines (horizontal lines) - aligned with Y-axis labels
-    final gridPaint = Paint()
-      ..color = AppColors.divider.withValues(alpha: 0.25)
-      ..strokeWidth = 1;
-    for (int i = 0; i <= 4; i++) {
-      final y = paddingTop + (usableHeight * (i / 4));
-      canvas.drawLine(
-        Offset(paddingLeft, y),
-        Offset(chartWidth - paddingRight, y),
-        gridPaint,
-      );
-    }
-
-    // Calculate data points with proper Y-axis alignment
-    final points = <Offset>[];
-    for (int i = 0; i < series.length; i++) {
-      final value = (series[i]['value'] as int);
-      final x = paddingLeft + (stepX * i);
-      // Use yAxisMax for scaling to ensure alignment with gridlines
-      final ratio = yAxisMax > 0 ? (value / yAxisMax).clamp(0.0, 1.0) : 0.0;
-      // Calculate Y from bottom, ensuring alignment with gridlines
-      final y = paddingTop + usableHeight - (ratio * usableHeight);
-      points.add(Offset(x, y));
-    }
-
-    // Draw line path
-    if (points.length > 1) {
-      final path = Path();
-      path.moveTo(points[0].dx, points[0].dy);
-      for (int i = 1; i < points.length; i++) {
-        path.lineTo(points[i].dx, points[i].dy);
-      }
-
-      // Animate line drawing
-      final metrics = path.computeMetrics();
-      final animatedPath = Path();
-      if (metrics.isNotEmpty) {
-        double totalLength = 0;
-        for (final metric in metrics) {
-          totalLength += metric.length;
-        }
-        double remaining = totalLength * progress;
-        for (final metric in metrics) {
-          final extract = metric.extractPath(0, remaining.clamp(0.0, metric.length));
-          animatedPath.addPath(extract, Offset.zero);
-          remaining -= metric.length;
-          if (remaining <= 0) break;
-        }
-      }
-
-      // Draw red line
-      final linePaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..color = const Color(0xFFEF4444);
-      canvas.drawPath(animatedPath, linePaint);
-    }
-
-    // Draw square points and value labels
-    final squarePaint = Paint()
-      ..color = const Color(0xFFEF4444)
-      ..style = PaintingStyle.fill;
-    
-    final textStyle = const TextStyle(
-      color: Color(0xFF111827),
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-      fontFamily: 'Inter',
-    );
-    
-    final visiblePoints = (series.length * progress).ceil();
-    for (int i = 0; i < visiblePoints && i < points.length; i++) {
-      final point = points[i];
-      final value = (series[i]['value'] as int);
-      
-      // Draw red square (6x6px with rounded corners)
-      final squareSize = 6.0;
-      final squareRect = RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: point,
-          width: squareSize,
-          height: squareSize,
-        ),
-        const Radius.circular(1),
-      );
-      canvas.drawRRect(squareRect, squarePaint);
-      
-      // Draw value label above the point
-      final textPainter = TextPainter(
-        text: TextSpan(text: '$value', style: textStyle),
-        textDirection: TextDirection.ltr,
-      );
-      textPainter.layout();
-      final labelY = point.dy - textPainter.height - 8;
-      textPainter.paint(
-        canvas,
-        Offset(
-          point.dx - textPainter.width / 2,
-          labelY.clamp(0.0, chartHeight - textPainter.height),
-        ),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LineChartPainter oldDelegate) {
-    return oldDelegate.series != series || oldDelegate.maxValue != maxValue || oldDelegate.progress != progress;
-  }
-}
-
-class _PieChart extends StatelessWidget {
+class _PieChart extends StatefulWidget {
   final List<Map<String, dynamic>> items;
   final bool showLegend;
   const _PieChart({required this.items, this.showLegend = true});
 
   @override
+  State<_PieChart> createState() => _PieChartState();
+}
+
+class _PieChartState extends State<_PieChart> {
+  /// Process items to show only top 8 categories and group rest as "Others"
+  List<Map<String, dynamic>> _processItems(List<Map<String, dynamic>> items) {
+    const maxCategories = 8;
+    if (items.length <= maxCategories) return items;
+    
+    // Sort by value descending
+    final sorted = List<Map<String, dynamic>>.from(items)
+      ..sort((a, b) => (b['value'] as int).compareTo(a['value'] as int));
+    
+    // Take top 8
+    final topItems = sorted.take(maxCategories).toList();
+    
+    // Sum remaining as "Others"
+    final othersValue = sorted.skip(maxCategories)
+        .fold<int>(0, (sum, e) => sum + (e['value'] as int));
+    
+    final othersUsers = sorted.skip(maxCategories)
+        .fold<int>(0, (sum, e) => sum + ((e['users'] ?? 0) as int));
+    
+    if (othersValue > 0) {
+      topItems.add({
+        'label': 'Others',
+        'value': othersValue,
+        'users': othersUsers,
+      });
+    }
+    
+    return topItems;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) {
+    if (widget.items.isEmpty) {
       return const _EmptyMetricState(message: 'No folder distribution data yet.');
     }
 
+    // Process items to limit to top 8 + Others
+    final processedItems = _processItems(widget.items);
+
+    // Enhanced color palette with visual hierarchy (8 colors + grey for Others)
     final colors = [
-      const Color(0xFF5B6FE6),
-      const Color(0xFF0EA5E9),
-      const Color(0xFF2DD4BF),
-      const Color(0xFFFF8F6B),
-      const Color(0xFF8B5CF6),
-      const Color(0xFFFFC857),
+      const Color(0xFF5B6FE6), // Primary - strongest (largest category)
+      const Color(0xFF0EA5E9), // Secondary
+      const Color(0xFF2DD4BF), // Tertiary
+      const Color(0xFF8B5CF6), // Quaternary
+      const Color(0xFFFF8F6B), // Quinary
+      const Color(0xFFFFC857), // Yellow
+      const Color(0xFFEC4899), // Pink
+      const Color(0xFF10B981), // Green
+      const Color(0xFF9CA3AF), // Neutral grey for "Others"
     ];
-    final total = items.fold<int>(0, (sum, e) => sum + ((e['value'] ?? 0) as int));
-    final semanticsSummary = items
+    
+    final total = processedItems.fold<int>(0, (sum, e) => sum + ((e['value'] ?? 0) as int));
+    final semanticsSummary = processedItems
         .map((e) {
           final label = (e['label'] ?? 'Unnamed').toString();
           final value = (e['value'] ?? 0) as int;
@@ -1819,68 +1360,88 @@ class _PieChart extends StatelessWidget {
       value: semanticsSummary,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isWide = constraints.maxWidth > 520 && showLegend;
-          final legend = showLegend ? _buildLegend(items, colors, total, context) : const SizedBox.shrink();
+          final isWide = constraints.maxWidth > 520 && widget.showLegend;
+          final legend = widget.showLegend ? _buildLegend(processedItems, colors, total, context) : const SizedBox.shrink();
           
-          if (!showLegend) {
-             return SizedBox(
-                height: 220,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 600),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, value, child) {
-                    return CustomPaint(
-                      painter: _PiePainter(items: items, colors: colors, animationValue: value),
+          final chartWidget = SizedBox(
+            height: 240,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 600),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return Stack(
+                  children: [
+                    CustomPaint(
+                      painter: _PiePainter(
+                        items: processedItems,
+                        colors: colors,
+                        animationValue: value,
+                      ),
                       child: const SizedBox.expand(),
-                    );
-                  },
-                ),
-              );
+                    ),
+                    // Center content showing total saves
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            total.toString(),
+                            style: const TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Total Saves',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textMuted,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+          
+          if (!widget.showLegend) {
+            return chartWidget;
           }
 
           return isWide
               ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Expanded(flex: 3, child: chartWidget),
+                    const SizedBox(width: 32),
                     Expanded(
-                      child: SizedBox(
-                        height: 220,
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
-                          duration: const Duration(milliseconds: 600),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, value, child) {
-                            return CustomPaint(
-                              painter: _PiePainter(items: items, colors: colors, animationValue: value),
-                              child: const SizedBox.expand(),
-                            );
-                          },
-                        ),
+                      flex: 2,
+                      child: SingleChildScrollView(
+                        child: legend,
                       ),
                     ),
-                    const SizedBox(width: 24),
-                    SizedBox(width: 200, child: legend),
                   ],
                 )
               : Column(
                   children: [
-                    SizedBox(
-                      height: 220,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0, end: 1),
-                        duration: const Duration(milliseconds: 600),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, value, child) {
-                          return CustomPaint(
-                            painter: _PiePainter(items: items, colors: colors, animationValue: value),
-                            child: const SizedBox.expand(),
-                          );
-                        },
+                    chartWidget,
+                    const SizedBox(height: 16),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: legend,
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    legend,
                   ],
                 );
         },
@@ -1894,9 +1455,9 @@ class _PieChart extends StatelessWidget {
     int total,
     BuildContext context,
   ) {
-    // ... existing implementation
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         ...List.generate(items.length, (index) {
           final entry = items[index];
@@ -1904,27 +1465,60 @@ class _PieChart extends StatelessWidget {
           final value = (entry['value'] ?? 0) as int;
           final percentage = total == 0 ? 0 : ((value / total) * 100).toStringAsFixed(1);
           final color = colors[index % colors.length];
+          
+          // Check if this is the "Others" category
+          final isOthers = label == 'Others';
 
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                // Color indicator
                 Container(
                   width: 12,
                   height: 12,
                   decoration: BoxDecoration(
                     color: color,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(3),
+                    boxShadow: [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.3),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  '$label · $percentage%',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppColors.textMuted,
-                        fontWeight: FontWeight.w500,
+                // Label and percentage
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: isOthers ? AppColors.textMuted : AppColors.textPrimary,
+                                fontWeight: index == 0 ? FontWeight.w600 : FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$percentage%',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -2040,23 +1634,52 @@ class _PiePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final total = items.fold<int>(0, (sum, e) => sum + ((e['value'] ?? 0) as int));
+    if (total == 0) return;
+    
     final dim = size.shortestSide;
     final center = Offset(size.width / 2, size.height / 2);
     final radius = dim / 2.2;
+    const sliceGap = 0.02; // Small gap between slices (in radians)
 
     double startAngle = -math.pi / 2;
     for (int i = 0; i < items.length; i++) {
       final value = (items[i]['value'] ?? 0) as int;
       final sweep = total == 0 ? 0.0 : (value / total) * 2 * math.pi * animationValue;
+      
+      // Apply gap between slices (except for very small slices)
+      final actualSweep = sweep > sliceGap * 2 ? sweep - sliceGap : sweep;
+      
       final paint = Paint()
         ..color = colors[i % colors.length]
         ..style = PaintingStyle.fill;
-      canvas.drawArc(Rect.fromCircle(center: center, radius: radius), startAngle, sweep, true, paint);
+      
+      // Emphasize the largest category (first item) with subtle shadow
+      if (i == 0 && animationValue > 0.5) {
+        final shadowPaint = Paint()
+          ..color = colors[0].withValues(alpha: 0.4)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: radius + 2),
+          startAngle,
+          actualSweep,
+          true,
+          shadowPaint,
+        );
+      }
+      
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        startAngle,
+        actualSweep,
+        true,
+        paint,
+      );
       startAngle += sweep;
     }
 
+    // Draw transparent hole in center for content visibility
     final holePaint = Paint()
-      ..color = Colors.white
+      ..color = AppColors.card // Use card background color
       ..style = PaintingStyle.fill;
     canvas.drawCircle(center, radius * 0.55, holePaint);
   }
@@ -2171,10 +1794,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.didChangeDependencies();
     
     // Check for pending share AFTER authentication is ready
-    // Longer delay ensures SharedPreferences read completes
+    // Reduced delay for faster responsiveness
     if (!_hasCheckedPendingShare) {
       _hasCheckedPendingShare = true;
-      Future.delayed(const Duration(milliseconds: 500), () {
+      Future.delayed(const Duration(milliseconds: 150), () {
         if (mounted) {
           _checkForPendingShare();
         }
@@ -2255,8 +1878,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final (url, caption) = pending;
       print('[DEBUG HomePage] Got URL: "$url", Caption: "$caption"');
       if (url != null) {
-        // Robust delay to ensure UI is ready (addresses black screen/invisible dialog)
-        Future.delayed(const Duration(milliseconds: 600), () {
+        // Brief delay to ensure UI is ready
+        Future.delayed(const Duration(milliseconds: 200), () {
            if (!mounted) return;
            
            print('[DEBUG HomePage] Showing Save Dialog for $url');
