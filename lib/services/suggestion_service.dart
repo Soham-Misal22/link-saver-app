@@ -32,7 +32,7 @@ class SuggestionService {
         
         if (data != null) {
           if (data['error'] != null) {
-             AppLogger.warning('Backend returned error: ${data[\'error\']}', 'AI');
+             AppLogger.warning("Backend returned error: ${data['error']}", 'AI');
           }
           if (data['suggestions'] != null) {
             return List<String>.from(data['suggestions']);
