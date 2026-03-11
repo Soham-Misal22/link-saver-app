@@ -190,10 +190,10 @@ All variables are loaded from the `.env` file at runtime (see `.env.example` for
 flutter test
 
 # Run on device
-flutter run
+flutter run --dart-define-from-file=.env
 
 # Run in release mode
-flutter run --release
+flutter build apk --release --dart-define-from-file=.env
 ```
 
 ## Troubleshooting

@@ -170,10 +170,10 @@ This command will:
 
 ## Step 8 — Run the App
 
-Connect an Android device (USB debugging on) or start an emulator, then:
+Connect an Android device (USB debugging on) or start an emulator, then run with the environment configuration flag:
 
 ```bash
-flutter run
+flutter run --dart-define-from-file=.env
 ```
 
 The app should launch, show the login screen, and let you sign in with Google.

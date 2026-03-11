@@ -22,7 +22,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'widgets/user_growth_chart.dart';
 import 'package:flutter/services.dart' show MethodChannel, SystemNavigator;
 import 'services/classification_service.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'utils/error_handler.dart';
 import 'utils/validators.dart';
 import 'utils/logger.dart';
@@ -70,13 +69,19 @@ class SharedDataManager {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
-  // Load environment variables
-  await dotenv.load(fileName: ".env");
-  
-  // Initialize Supabase with environment variables
+  // Environment variables are injected at build time via --dart-define-from-file=.env
+  // This is more secure than bundling .env as an asset.
+  const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+
+  if (supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
+    AppLogger.error('Environment variables not found. Make sure to run with --dart-define-from-file=.env', tag: 'Config');
+  }
+
+  // Initialize Supabase
   await Supabase.initialize(
-    url: dotenv.env['SUPABASE_URL']!,
-    anonKey: dotenv.env['SUPABASE_ANON_KEY']!,
+    url: supabaseUrl,
+    anonKey: supabaseAnonKey,
   );
   
   runApp(const MyApp());
@@ -175,7 +180,7 @@ class _MyAppState extends State<MyApp> {
 
     return ClerkAuth(
       config: ClerkAuthConfig(
-        publishableKey: dotenv.env['CLERK_PUBLISHABLE_KEY'] ?? '',
+        publishableKey: const String.fromEnvironment('CLERK_PUBLISHABLE_KEY'),
       ),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,

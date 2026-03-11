@@ -34,13 +34,18 @@ Add your Publishable Key to the `.env` file (see `.env.example`):
 CLERK_PUBLISHABLE_KEY=pk_test_your_key_here
 ```
 
-The app reads this value automatically at startup from `lib/main.dart`:
+The app reads this value automatically at startup from `lib/main.dart` using compile-time environment variables:
 
 ```dart
-publishableKey: dotenv.env['CLERK_PUBLISHABLE_KEY'] ?? '',
+publishableKey: const String.fromEnvironment('CLERK_PUBLISHABLE_KEY'),
 ```
 
 **Do NOT hardcode the publishable key directly in the source code.**
+
+To run the app with your keys, use:
+```bash
+flutter run --dart-define-from-file=.env
+```
 
 ---
 
