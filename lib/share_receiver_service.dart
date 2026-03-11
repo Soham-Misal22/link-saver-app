@@ -186,7 +186,6 @@ class _ShareDialogState extends State<ShareDialog> {
         'url': formattedUrl,
         'title': metadata['title'],
         'thumbnail_url': metadata['favicon'],
-        'created_at': DateTime.now().toIso8601String(),
       });
 
       // Show success message

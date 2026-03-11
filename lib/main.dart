@@ -685,9 +685,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
       // User asked for a table, so showing all valid categories is better unless huge.
       // But pie chart needs to be readable. Let's keep top 5 for Chart, but Table shows all (or top 10).
       
+      int categorizedSum = 0;
       final insightsList = sortedCategories.map((e) {
         final cat = e.key;
         final count = e.value;
+        categorizedSum += count;
         final users = categoryUserSets[cat]?.length ?? 0;
         return {
           'label': cat,
@@ -695,6 +697,14 @@ class _AdminDashboardState extends State<AdminDashboard> {
           'users': users,
         };
       }).toList();
+
+      if (totalLinks > categorizedSum) {
+        insightsList.add({
+          'label': 'Uncategorized',
+          'value': totalLinks - categorizedSum,
+          'users': 0,
+        });
+      }
 
       // For chart, we might want to aggregate small ones if too many
       // But for now let's pass the full list and let the chart handle/truncate if needed or just show all.
@@ -912,11 +922,11 @@ class _KpiCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
                       child: Text(
                         card.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: AppColors.textMuted,
                               fontSize: 12,
@@ -2503,7 +2513,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         'url': formattedUrl,
         'title': resolvedTitle,
         'folder_id': folderId,
-        'created_at': DateTime.now().toIso8601String(),
       });
 
       if (mounted) {
@@ -3279,6 +3288,65 @@ class _FolderViewPageState extends State<FolderViewPage> {
     super.dispose();
   }
 
+  Future<void> _showEditLinkDialog(Map<String, dynamic> link) async {
+    final titleController = TextEditingController(text: link['title']);
+    final urlController = TextEditingController(text: link['url']);
+    bool isLoading = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            title: const Text('Edit Link'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(labelText: 'Title'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: urlController,
+                  decoration: const InputDecoration(labelText: 'URL'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: isLoading ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: isLoading
+                    ? null
+                    : () async {
+                        if (urlController.text.trim().isEmpty) return;
+                        setDialogState(() => isLoading = true);
+                        try {
+                          await supabase.from('saved_links').update({
+                            'title': titleController.text.trim(),
+                            'url': urlController.text.trim(),
+                          }).eq('id', link['id']);
+                          if (mounted) Navigator.pop(ctx);
+                          _loadLinks();
+                        } catch (e) {
+                          AppLogger.error('Failed to update link', error: e, tag: 'Links');
+                        }
+                        setDialogState(() => isLoading = false);
+                      },
+                child: isLoading
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _launchUrl(String url) async {
     try {
       String formattedUrl = url;
@@ -3386,48 +3454,41 @@ class _FolderViewPageState extends State<FolderViewPage> {
                                             color: AppColors.textPrimary),
                                       ),
                                       const SizedBox(height: 6),
-                                      Row(
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
                                         children: [
                                           if (_hostOf(link['url'])
                                               .isNotEmpty)
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                  maxWidth: 120),
-                                              child: Container(
-                                                padding: const EdgeInsets
-                                                    .symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 4),
-                                                decoration: BoxDecoration(
-                                                  color: AppColors.primaryBlue.withOpacity(0.20),
-                                                  borderRadius:
-                                                  BorderRadius
-                                                      .circular(999),
-                                                ),
-                                                child: Text(
-                                                  _hostOf(link['url']),
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow
-                                                      .ellipsis,
-                                                  style: const TextStyle(
-                                                      fontSize: 11,
-                                                      color: AppColors.textPrimary,
-                                                      fontWeight: FontWeight.w600),
-                                                ),
+                                            Container(
+                                              padding: const EdgeInsets
+                                                  .symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.primaryBlue.withOpacity(0.20),
+                                                borderRadius:
+                                                BorderRadius
+                                                    .circular(999),
+                                              ),
+                                              child: Text(
+                                                _hostOf(link['url']),
+                                                maxLines: 1,
+                                                overflow: TextOverflow
+                                                    .ellipsis,
+                                                style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: AppColors.textPrimary,
+                                                    fontWeight: FontWeight.w600),
                                               ),
                                             ),
-                                          const SizedBox(width: 8),
-                                          Flexible(
-                                            child: Text(
-                                              _formatSavedAt(
-                                                  link['created_at'] ?? link['saved_at']),
-                                              maxLines: 1,
-                                              overflow: TextOverflow
-                                                  .ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 12,
-                                                  color: Colors.black54),
-                                            ),
+                                          Text(
+                                            _formatSavedAt(
+                                                link['created_at'] ?? link['saved_at']),
+                                            style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.black54),
                                           ),
                                         ],
                                       ),
@@ -3435,21 +3496,33 @@ class _FolderViewPageState extends State<FolderViewPage> {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline,
-                                      color: Colors.black45),
-                                  onPressed: () async {
-                                    try {
-                                      await supabase
-                                          .from('saved_links')
-                                          .delete()
-                                          .eq('id', link['id']);
-                                      _loadLinks();
-                                    } catch (e) {
-                                      AppLogger.error('Error deleting link', error: e, tag: 'Links');
+                                PopupMenuButton<String>(
+                                  icon: const Icon(Icons.more_vert, color: Colors.black45),
+                                  onSelected: (val) async {
+                                    if (val == 'edit') {
+                                      _showEditLinkDialog(link);
+                                    } else if (val == 'delete') {
+                                      try {
+                                        await supabase
+                                            .from('saved_links')
+                                            .delete()
+                                            .eq('id', link['id']);
+                                        _loadLinks();
+                                      } catch (e) {
+                                        AppLogger.error('Error deleting link', error: e, tag: 'Links');
+                                      }
                                     }
                                   },
-                                  tooltip: 'Delete',
+                                  itemBuilder: (ctx) => [
+                                    const PopupMenuItem(
+                                      value: 'edit',
+                                      child: Row(children: [Icon(Icons.edit, size: 18), SizedBox(width: 8), Text('Edit')]),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(children: [Icon(Icons.delete, size: 18, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(color: Colors.red))]),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -3531,12 +3604,15 @@ String _formatSavedAt(dynamic createdAt) {
     final DateTime dt = _parseCreatedAtFlexible(createdAt) ?? DateTime.now();
     final now = DateTime.now();
     final difference = now.difference(dt);
-    if (difference.inSeconds < 60) return 'Saved just now';
-    if (difference.inMinutes < 60) {
-      return 'Saved ${difference.inMinutes} min ago';
+    int diffSeconds = difference.inSeconds;
+    if (diffSeconds < 0) diffSeconds = 0;
+    
+    if (diffSeconds < 60) return 'Saved just now';
+    if (diffSeconds < 3600) {
+      return 'Saved ${(diffSeconds / 60).floor()} min ago';
     }
-    if (difference.inHours < 24) return 'Saved ${difference.inHours} h ago';
-    if (difference.inDays < 7) return 'Saved ${difference.inDays} d ago';
+    if (diffSeconds < 86400) return 'Saved ${(diffSeconds / 3600).floor()} h ago';
+    if (diffSeconds < 604800) return 'Saved ${(diffSeconds / 86400).floor()} d ago';
     return 'Saved on ${dt.year}-${_two(dt.month)}-${_two(dt.day)}';
   } catch (_) {
     return '';
@@ -3547,28 +3623,49 @@ String _two(int n) => n < 10 ? '0$n' : '$n';
 
 DateTime? _parseCreatedAtFlexible(dynamic createdAt) {
   try {
+    if (createdAt == null) return null;
+    if (createdAt is DateTime) return createdAt;
     if (createdAt is int) {
+      if (createdAt < 10000000000) return DateTime.fromMillisecondsSinceEpoch(createdAt * 1000).toLocal();
       return DateTime.fromMillisecondsSinceEpoch(createdAt).toLocal();
     }
-    final s = createdAt.toString();
-    if (RegExp(r'^\d{13}$').hasMatch(s.trim())) {
-      final ms = int.tryParse(s.trim());
-      if (ms != null) return DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
-    }
+
+    String s = createdAt.toString().trim();
+    if (s.isEmpty) return null;
 
     String t = s.contains('T') ? s : s.replaceFirst(' ', 'T');
-    final frac = RegExp(r'(\.\d{1,})').firstMatch(t)?.group(1);
-    if (frac != null && frac.length > 7) {
+    
+    // Quick fix for +00 without minutes
+    if (t.endsWith('+00')) {
+      t += ':00';
+    }
+
+    DateTime? parsed = DateTime.tryParse(t);
+    if (parsed != null) {
+      // Force local timezone conversion explicitly
+      if (!t.contains('Z') && !t.contains('+') && !t.contains('-') && !t.endsWith('Z')) {
+         return DateTime.parse('${t}Z').toLocal();
+      }
+      return parsed.isUtc ? parsed.toLocal() : parsed;
+    }
+
+    // Secondary fix for sub-second precision overflow (excessive fraction length)
+    final frac = RegExp(r'(\.\d{7,})').firstMatch(t)?.group(1);
+    if (frac != null) {
       t = t.replaceFirst(frac, frac.substring(0, 7));
     }
-    final hasZone = RegExp(r'[zZ]|[\+\-]\d{2}:?\d{2}').hasMatch(t);
-    if (!hasZone) {
-      return DateTime.parse(t);
-    } else {
-      final dt = DateTime.parse(t);
-      return dt.isUtc ? dt.toLocal() : dt;
+    
+    parsed = DateTime.tryParse(t);
+    if (parsed != null) {
+      if (!t.contains('Z') && !t.contains('+') && !t.contains('-') && !t.endsWith('Z')) {
+         return DateTime.parse('${t}Z').toLocal();
+      }
+      return parsed.isUtc ? parsed.toLocal() : parsed;
     }
-  } catch (_) {}
+
+  } catch (e) {
+    AppLogger.error('Time parsing error', error: e, tag: 'Time');
+  }
   return null;
 }
 
