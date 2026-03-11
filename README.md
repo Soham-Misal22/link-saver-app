@@ -47,8 +47,11 @@ Edit `.env` and add your credentials:
 
 ```env
 SUPABASE_URL=your_supabase_project_url
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+SUPABASE_ANON_KEY=your_supabase_anon_key
+CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
 ```
+
+> ⚠️ **Never add `SUPABASE_SERVICE_ROLE_KEY` to this file.** It must only exist as a server-side Supabase Edge Function secret. See `.env.example` for full variable reference.
 
 ### 4. Firebase Setup
 
@@ -163,10 +166,15 @@ See `implementation_plan.md` for a comprehensive checklist of requirements befor
 
 ## Environment Variables
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `SUPABASE_URL` | Your Supabase project URL | Yes |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key | Yes |
+All variables are loaded from the `.env` file at runtime (see `.env.example` for the full template).
+
+| Variable | Description | Where to Get | Client-Safe? |
+|---|---|---|---|
+| `SUPABASE_URL` | Supabase project URL | Supabase Dashboard → Settings → API | ✅ Yes |
+| `SUPABASE_ANON_KEY` | Supabase public anonymous key | Supabase Dashboard → Settings → API | ✅ Yes |
+| `CLERK_PUBLISHABLE_KEY` | Clerk app public key | Clerk Dashboard → API Keys | ✅ Yes |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase admin key | **Server-side only** — set via `supabase secrets set` | 🔴 Never in client |
+| `GEMINI_API_KEY` | Google Gemini API key | **Server-side only** — set via `supabase secrets set` | 🔴 Never in client |
 
 ## Security Notes
 

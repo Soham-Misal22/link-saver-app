@@ -16,11 +16,14 @@ CREATE INDEX IF NOT EXISTS idx_user_mapping_clerk_user_id ON user_mapping(clerk_
 -- Create index for email lookups
 CREATE INDEX IF NOT EXISTS idx_user_mapping_email ON user_mapping(email);
 
--- Set admin status for the user with email sohammisal22@gmail.com
--- This will work after the app populates the email column
-UPDATE user_mapping 
-SET is_admin = true 
-WHERE email = 'sohammisal22@gmail.com';
+-- NOTE: To grant admin privileges to the first admin user after deployment,
+-- run the following in the Supabase SQL Editor (replace with the actual admin email):
+--
+--   UPDATE user_mapping
+--   SET is_admin = true
+--   WHERE email = 'admin@yourorganization.com';
+--
+-- Do NOT hardcode any specific email addresses in this migration file.
 
 -- Add comments to the columns for documentation
 COMMENT ON COLUMN user_mapping.is_admin IS 'Indicates if user has admin privileges. Manage via Supabase Dashboard.';

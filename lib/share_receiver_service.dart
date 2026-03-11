@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:clerk_flutter/clerk_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:html/parser.dart' as html_parser;
+import '../utils/logger.dart';
 
 class ShareReceiverService {
   static final ShareReceiverService _instance = ShareReceiverService._internal();
@@ -33,7 +34,7 @@ class ShareReceiverService {
         _showShareDialog();
       }
     } catch (e) {
-      print('Error getting shared text: $e');
+      AppLogger.error('Error getting shared text', error: e, tag: 'Share');
     }
   }
 
@@ -166,7 +167,7 @@ class _ShareDialogState extends State<ShareDialog> {
         _isLoading = false;
       });
     } catch (e) {
-      print('Error loading folders: $e');
+      AppLogger.error('Error loading folders', error: e, tag: 'Share');
       setState(() => _isLoading = false);
     }
   }
@@ -199,7 +200,7 @@ class _ShareDialogState extends State<ShareDialog> {
       // Close dialog
       widget.onClose();
     } catch (e) {
-      print('Error saving link: $e');
+      AppLogger.error('Error saving link via share dialog', error: e, tag: 'Share');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error saving link: $e')),
       );

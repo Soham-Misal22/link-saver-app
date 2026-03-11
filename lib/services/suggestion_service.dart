@@ -1,6 +1,4 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uuid/uuid.dart';
 import '../services/metadata_service.dart';
 import '../utils/logger.dart';
 
@@ -16,56 +14,25 @@ class FolderSuggestion {
   });
 }
 
-
-
 class SuggestionService {
-  
-  static Future<String> _getDeviceId() async {
-    final prefs = await SharedPreferences.getInstance();
-    var deviceId = prefs.getString('debug_device_id');
-    if (deviceId == null) {
-      deviceId = const Uuid().v4();
-      await prefs.setString('debug_device_id', deviceId);
-    }
-    return deviceId;
-  }
-
-  static Future<void> logDebugEvent(String stage, Map<String, dynamic> payload) async {
-    try {
-      final deviceId = await _getDeviceId();
-      await Supabase.instance.client.from('debug_events').insert({
-        'device_id': deviceId,
-        'stage': stage,
-        'payload': payload,
-      });
-    } catch (e) {
-      AppLogger.error('Failed to log debug event', error: e, tag: 'Debug');
-    }
-  }
 
   static Future<List<String>> fetchAiSuggestions(String caption) async {
       if (caption.trim().isEmpty) return [];
 
-      AppLogger.debug('Calling suggest-folders with caption: $caption', 'AI');
-      
-      await logDebugEvent('flutter_calling_backend', {'caption': caption});
+      AppLogger.debug('Calling suggest-folders function', 'AI');
 
       try {
-        final deviceId = await _getDeviceId();
         final response = await Supabase.instance.client.functions.invoke('suggest-folders', body: {
             'caption': caption,
-            'device_id': deviceId,
         });
         final result = response.data;
-        AppLogger.debug('suggest-folders returned: $result', 'AI');
-        
-        await logDebugEvent('flutter_received_response', {'response': result});
+        AppLogger.debug('suggest-folders returned a response', 'AI');
 
         final data = result;
         
         if (data != null) {
           if (data['error'] != null) {
-             AppLogger.warning('Backend returned error: ${data['error']}', 'AI');
+             AppLogger.warning('Backend returned error: ${data[\'error\']}', 'AI');
           }
           if (data['suggestions'] != null) {
             return List<String>.from(data['suggestions']);
@@ -74,7 +41,6 @@ class SuggestionService {
         return [];
       } catch (e) {
         AppLogger.error('AI suggestion failed', error: e, tag: 'AI');
-        await logDebugEvent('flutter_error', {'error': e.toString()});
         return [];
       }
   }

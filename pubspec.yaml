@@ -21,7 +21,7 @@ dependencies:
   animations: ^2.0.11
   clerk_flutter: ^0.0.12-beta
   supabase_flutter: ^2.10.3
-  firebase_core: any
+  firebase_core: ^3.6.0
   flutter_svg: ^2.0.10+1
   share_plus: ^12.0.1
   uuid: ^4.5.2
@@ -38,7 +38,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - .env
     - assets/icons/
     - assets/illustrations/
     - assets/example_data.json

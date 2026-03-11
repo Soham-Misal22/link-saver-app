@@ -121,35 +121,33 @@ class _MyAppState extends State<MyApp> {
 
   Future<void> _checkInitialSharedText() async {
     try {
-      print('[DEBUG] Checking initial shared text via MethodChannel');
+      AppLogger.debug('Checking initial shared text via MethodChannel', 'Share');
       final String? value = await _shareChannel.invokeMethod<String>('getSharedText');
-      print('[DEBUG] Got shared text from native: "$value"');
+      AppLogger.debug('Got shared text from native: "$value"', 'Share');
       if (value != null && value.trim().isNotEmpty) {
         await _processSharedText(value);
       } else {
-        print('[DEBUG] No shared text found or empty');
+        AppLogger.debug('No shared text found or empty', 'Share');
       }
     } catch (e) {
-      print('[DEBUG ERROR] Error checking shared text: $e');
+      AppLogger.error('Error checking shared text', error: e, tag: 'Share');
     }
   }
 
   Future<void> _processSharedText(String value) async {
-    print('[DEBUG] Processing shared text: "$value"');
+    AppLogger.debug('Processing shared text', 'Share');
     // 1️⃣ Store raw or parsed value immediately. Logic is deferred to UI.
     final parsed = _extractUrlAndCaption(value);
-    print('[DEBUG] Extracted URL: "${parsed.$1}", Caption: "${parsed.$2}"');
+    AppLogger.debug('Extracted URL and caption from shared text', 'Share');
     _sharedDataManager.setSharedData(parsed.$1 ?? value, parsed.$2);
-    print('[DEBUG] Stored in SharedDataManager. HasPending: ${_sharedDataManager.hasPendingData}');
-    
-    print('LinkSaver: Shared data stored: ${parsed.$1}');
+    AppLogger.info('Shared data stored in manager', 'Share');
 
     // 2️⃣ Clear the shared intent on native side so we don't process it again
     try {
       await _shareChannel.invokeMethod('clearSharedText');
-      print('[DEBUG] Cleared native SharedPreferences');
+      AppLogger.debug('Cleared native SharedPreferences', 'Share');
     } catch (e) {
-      print('[DEBUG ERROR] Error clearing shared text: $e');
+      AppLogger.error('Error clearing shared text', error: e, tag: 'Share');
     }
   }
 
@@ -177,7 +175,7 @@ class _MyAppState extends State<MyApp> {
 
     return ClerkAuth(
       config: ClerkAuthConfig(
-        publishableKey: 'pk_test_YnVzeS1yb2Jpbi01NS5jbGVyay5hY2NvdW50cy5kZXYk',
+        publishableKey: dotenv.env['CLERK_PUBLISHABLE_KEY'] ?? '',
       ),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -221,9 +219,6 @@ class _MyAppState extends State<MyApp> {
     );
   }
 }
-
-// ... THE REST OF THE CODE IS EXACTLY THE SAME AS THE PREVIOUS VERSION ...
-// I am including it all below so you can copy and paste the entire file.
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -277,7 +272,7 @@ class _AdminCheckWrapperState extends State<_AdminCheckWrapper> {
 
   Future<void> _checkAdminStatus() async {
     try {
-      print('[DEBUG] Checking admin status for user: ${widget.userId}');
+      AppLogger.debug('Checking admin status for user', 'Admin');
       
       // Query user_mapping table for admin status with timeout
       final result = await supabase
@@ -288,14 +283,14 @@ class _AdminCheckWrapperState extends State<_AdminCheckWrapper> {
           .timeout(
             const Duration(seconds: 5),
             onTimeout: () {
-              print('[WARN] Admin check timed out, defaulting to non-admin');
+              AppLogger.warning('Admin check timed out, defaulting to non-admin', 'Admin');
               return null;
             },
           );
       
       if (result != null) {
         final isAdmin = result['is_admin'] as bool? ?? false;
-        print('[DEBUG] Admin status retrieved: $isAdmin');
+        AppLogger.debug('Admin status retrieved: $isAdmin', 'Admin');
         
         if (mounted) {
           setState(() {
@@ -304,7 +299,7 @@ class _AdminCheckWrapperState extends State<_AdminCheckWrapper> {
           });
         }
       } else {
-        print('[DEBUG] User not found in user_mapping, defaulting to non-admin');
+        AppLogger.debug('User not found in user_mapping, defaulting to non-admin', 'Admin');
         if (mounted) {
           setState(() {
             _isAdmin = false;
@@ -313,7 +308,7 @@ class _AdminCheckWrapperState extends State<_AdminCheckWrapper> {
         }
       }
     } catch (e) {
-      print('[ERROR] Failed to check admin status: $e');
+      AppLogger.error('Failed to check admin status', error: e, tag: 'Admin');
       // On error, default to non-admin for security
       if (mounted) {
         setState(() {
@@ -391,12 +386,12 @@ class _EnsureUserMappingState extends State<_EnsureUserMapping> {
               });
           break; // Success, exit retry loop
         } catch (e) {
-          if (attempt == 2) print('[ERROR] Failed to create user mapping after 3 attempts: $e');
+          if (attempt == 2) AppLogger.error('Failed to create user mapping after 3 attempts', error: e, tag: 'Auth');
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
       }
     } catch (e) {
-      print('[ERROR] User mapping check failed: $e');
+      AppLogger.error('User mapping check failed', error: e, tag: 'Auth');
     }
     if (mounted) setState(() => _done = true);
   }
@@ -721,7 +716,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         _loading = false;
       });
     } catch (e) {
-      print('Load admin data error: $e');
+      AppLogger.error('Load admin data error', error: e, tag: 'Admin');
       if (mounted) {
         setState(() => _loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1865,49 +1860,45 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         });
       }
     } catch (e) {
-      print('Search error: $e');
+      AppLogger.error('Search error', error: e, tag: 'Search');
       if (mounted) setState(() => _isSearching = false);
     }
   }
 
   void _checkForPendingShare() {
-    print('[DEBUG HomePage] Checking for pending share...');
+    AppLogger.debug('Checking for pending share', 'HomePage');
     final pending = _sharedDataManager.pendingData;
-    print('[DEBUG HomePage] Pending data: $pending');
     if (pending != null && mounted) {
       final (url, caption) = pending;
-      print('[DEBUG HomePage] Got URL: "$url", Caption: "$caption"');
       if (url != null) {
         // Brief delay to ensure UI is ready
         Future.delayed(const Duration(milliseconds: 200), () {
            if (!mounted) return;
-           
-           print('[DEBUG HomePage] Showing Save Dialog for $url');
-           print('LinkSaver: Showing Save Dialog for $url');
+           AppLogger.info('Showing Save Dialog from pending share', 'HomePage');
            // Pass data directly to dialog instead of relying on state
            _showSaveLinkDialog(url: url, caption: caption);
            
            // Clear data
            _sharedDataManager.clearSharedData();
-           print('[DEBUG HomePage] Cleared SharedDataManager');
+           AppLogger.debug('Cleared SharedDataManager', 'HomePage');
         });
       } else {
-        print('[DEBUG HomePage] URL is null, not showing dialog');
+        AppLogger.debug('URL is null, not showing dialog', 'HomePage');
       }
     } else {
-      print('[DEBUG HomePage] No pending data or not mounted (pending: $pending, mounted: $mounted)');
+      AppLogger.debug('No pending share data', 'HomePage');
     }
   }
 
   Future<void> _showSaveLinkDialog({String? url, String? caption}) async {
-    print('[DEBUG Dialog] Called with URL: "$url", Caption: "$caption"');
+    AppLogger.debug('Save link dialog requested', 'Dialog');
     
     if (url == null) {
-      print('[DEBUG Dialog] URL is null, returning without showing dialog');
+      AppLogger.debug('URL is null, returning without showing dialog', 'Dialog');
       return;
     }
     if (!mounted) {
-      print('[DEBUG Dialog] Widget not mounted, returning');
+      AppLogger.debug('Widget not mounted, returning', 'Dialog');
       return;
     }
 
@@ -1977,7 +1968,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         final meta = await MetadataService.fetchMetadata(_ensureHttpScheme(url));
                         promptText = meta.title ?? '';
                      } catch (e) {
-                        print('Error fetching metadata for AI fallback: $e');
+                        AppLogger.error('Error fetching metadata for AI fallback', error: e, tag: 'AI');
                      }
                   }
 
@@ -2007,8 +1998,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                    }
                    final suggestions = snapshot.data!;
 
-                   print("Suggestions in UI: $suggestions");
-                   SuggestionService.logDebugEvent('ui_render', {'suggestions': suggestions.map((e) => e.name).toList()});
+                   AppLogger.debug('Rendering AI suggestions in UI: ${suggestions.map((e) => e.name).toList()}', 'AI');
                    return Column(
                      crossAxisAlignment: CrossAxisAlignment.start,
                      children: [
@@ -2049,7 +2039,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                            .single();
                                           await _saveLinkToFolder(newFolder['id'], url, overrideTitle: caption);
                                        } catch (e) {
-                                          print('Error auto-creating suggestion: $e');
+                                          AppLogger.error('Error auto-creating suggestion', error: e, tag: 'AI');
                                           return;
                                        }
                                      }
@@ -2094,7 +2084,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     });
                     return list;
                   } catch (e) {
-                    print('Error fetching folders in dialog: $e');
+                    AppLogger.error('Error fetching folders in dialog', error: e, tag: 'Folders');
                     return <Map<String, dynamic>>[];
                   }
                 }(),
@@ -2190,18 +2180,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final mappedUserId = await _getMappedUserId();
       if (mappedUserId == null) {
-        print('No Clerk user found');
+        AppLogger.warning('No Clerk user found when fetching folders', 'Folders');
         _scheduleFoldersRetry();
         return;
       }
       
       final idCandidates = await _getUserIdCandidates();
-      print('Fetching folders for users: $idCandidates');
+      AppLogger.debug('Fetching folders for ${idCandidates.length} user id(s)', 'Folders');
       final data = await supabase
           .from('folders')
           .select()
           .inFilter('user_id', idCandidates);
-      print('Folders data: $data');
+      AppLogger.debug('Folders fetched: ${(data as List).length} items', 'Folders');
       
       if (mounted) {
         setState(() {
@@ -2222,7 +2212,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _foldersLoadAttempts = 0;
       }
     } catch (e) {
-      print('Error fetching folders: $e');
+      AppLogger.error('Error fetching folders', error: e, tag: 'Folders');
       _scheduleFoldersRetry();
     }
   }
@@ -2477,7 +2467,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     Navigator.pop(context);
                     _refreshFolders();
                   } catch (e) {
-                    print('Error adding link: $e');
+                    AppLogger.error('Error adding link', error: e, tag: 'Links');
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('Error adding link: $e')),
                     );
@@ -2502,7 +2492,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? overrideTitle.trim()
           : metadata['title'];
 
-      print('Saving link: $formattedUrl with title: $resolvedTitle to folder: $folderId');
+      AppLogger.info('Saving link to folder $folderId', 'Links');
       await supabase.from('saved_links').insert({
         'user_id': mappedUserId,
         'url': formattedUrl,
@@ -2518,7 +2508,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         );
       }
     } catch (e) {
-      print('Error saving link: $e');
+      AppLogger.error('Error saving link', error: e, tag: 'Links');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Error saving link')),
       );
@@ -2552,7 +2542,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     );
                   }
                 } catch (e) {
-                  print('Error deleting folder: $e');
+                  AppLogger.error('Error deleting folder', error: e, tag: 'Folders');
                 }
               },
             ),
@@ -2639,7 +2629,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     } catch (_) {}
                     SystemNavigator.pop();
                   } catch (e) {
-                    print('Error creating folder and saving link: $e');
+                    AppLogger.error('Error creating folder and saving link', error: e, tag: 'Folders');
                   }
                 }
               },
@@ -2920,7 +2910,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               await launchUrl(uri, mode: LaunchMode.externalApplication);
                                             }
                                           } catch (e) {
-                                            print('Error launching: $e');
+                                            AppLogger.error('Error launching URL', error: e, tag: 'Links');
                                           }
                                         },
                                       ),
@@ -3255,13 +3245,13 @@ class _FolderViewPageState extends State<FolderViewPage> {
       final mappedUserId = await _getMappedUserId();
       if (mappedUserId == null) return;
       
-      print('Loading links for folder: ${widget.folderId}');
+      AppLogger.debug('Loading links for folder ${widget.folderId}', 'Links');
       final data = await supabase
           .from('saved_links')
           .select()
           .eq('folder_id', widget.folderId)
           ;
-      print('Links data: $data');
+      AppLogger.debug('Links fetched: ${(data as List).length} items', 'Links');
       if (mounted) {
         setState(() {
           final list = List<Map<String, dynamic>>.from(data);
@@ -3274,7 +3264,7 @@ class _FolderViewPageState extends State<FolderViewPage> {
         });
       }
     } catch (e) {
-      print('Error loading links: $e');
+      AppLogger.error('Error loading links', error: e, tag: 'Links');
     }
   }
 
@@ -3297,7 +3287,7 @@ class _FolderViewPageState extends State<FolderViewPage> {
         throw 'Could not launch $url';
       }
     } catch (e) {
-      print('URL launch error: $e');
+      AppLogger.error('URL launch error', error: e, tag: 'Links');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error opening URL: Could not launch $url'),
@@ -3451,8 +3441,7 @@ class _FolderViewPageState extends State<FolderViewPage> {
                                           .eq('id', link['id']);
                                       _loadLinks();
                                     } catch (e) {
-                                      print(
-                                          'Error deleting link: $e');
+                                      AppLogger.error('Error deleting link', error: e, tag: 'Links');
                                     }
                                   },
                                   tooltip: 'Delete',

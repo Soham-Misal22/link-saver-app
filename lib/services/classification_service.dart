@@ -1,5 +1,6 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../utils/logger.dart';
 
 class ClassificationService {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -20,7 +21,7 @@ class ClassificationService {
       }
       return null;
     } catch (e) {
-      print('Error classifying folder: $e');
+      AppLogger.error('Error classifying folder', error: e, tag: 'AI');
       return null;
     }
   }

@@ -18,10 +18,8 @@ migrate_working_dir/
 *.iws
 .idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# VS Code
+.vscode/
 
 # Flutter/Dart/Pub related
 **/doc/api/
@@ -43,6 +41,15 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Android developer machine config — machine-specific paths, never commit
+android/local.properties
+
+# Android release signing keys — NEVER commit these
+*.jks
+*.keystore
+key.properties
+android/key.properties
 
 # Environment variables - NEVER commit API keys!
 .env
@@ -66,3 +73,7 @@ __pycache__/
 restore_method.py
 delete_dup.py
 fetch_debug_logs.py
+
+# OS artifacts
+Thumbs.db
+ehthumbs.db
