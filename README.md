@@ -67,7 +67,7 @@ CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
 3. Configure Google OAuth settings:
    - Enable "Always show selector prompt" for account picker
 4. Get your Clerk Frontend API key
-5. Update the Clerk configuration in the app (see `CLERK_SETUP.md` for details)
+5. Update the Clerk configuration in the `.env` file
 
 ### 6. Supabase Setup
 
@@ -153,7 +153,7 @@ lib/
 
 ## Play Store Publication
 
-See `implementation_plan.md` for a comprehensive checklist of requirements before publishing to Play Store.
+See `DEPLOYMENT.md` for a comprehensive checklist of requirements before publishing to Play Store.
 
 ### Critical Steps:
 
