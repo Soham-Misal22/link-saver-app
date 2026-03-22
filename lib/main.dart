@@ -2034,37 +2034,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                backgroundColor: Colors.blue.withOpacity(0.05),
                                side: BorderSide.none,
                                onPressed: () async {
+                                   int targetFolderId;
                                    if (suggestion.isExisting) {
                                      final normalized = suggestion.name.trim().toLowerCase();
                                      final folder = _folders.firstWhere(
                                        (f) => (f['name'] as String).trim().toLowerCase() == normalized,
-                                       orElse: () => {},
+                                       orElse: () => <String, dynamic>{},
                                      );
-                                     if (folder.isNotEmpty) {
-                                        await _saveLinkToFolder(folder['id'], url, overrideTitle: caption);
-                                     }
+                                     if (folder.isEmpty) return;
+                                     targetFolderId = folder['id'];
                                    } else {
                                      final mappedUserId = await _getMappedUserId();
-                                     if (mappedUserId != null) {
-                                       try {
-                                          final newFolder = await supabase
-                                           .from('folders')
-                                           .insert({'name': suggestion.name, 'user_id': mappedUserId})
-                                           .select()
-                                           .single();
-                                          await _saveLinkToFolder(newFolder['id'], url, overrideTitle: caption);
-                                       } catch (e) {
-                                          AppLogger.error('Error auto-creating suggestion', error: e, tag: 'AI');
-                                          return;
-                                       }
+                                     if (mappedUserId == null) return;
+                                     try {
+                                        final newFolder = await supabase
+                                         .from('folders')
+                                         .insert({'name': suggestion.name, 'user_id': mappedUserId})
+                                         .select()
+                                         .single();
+                                        targetFolderId = newFolder['id'];
+                                     } catch (e) {
+                                        AppLogger.error('Error auto-creating suggestion', error: e, tag: 'AI');
+                                        return;
                                      }
                                    }
                                    Navigator.pop(context);
-                                   _sharedUrl = null;
-                                   _sharedCaption = null;
-                                   _isFromShare = false;
-                                   try { const MethodChannel('share_receiver').invokeMethod('clearSharedText'); } catch (_) {}
-                                   SystemNavigator.pop();
+                                   _showEditTitleAndSaveDialog(folderId: targetFolderId, url: url, initialCaption: caption);
                                },
                             );
                          }).toList(),
@@ -2077,6 +2072,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 },
               ),
               
+              ListTile(
+                leading: const Icon(Icons.create_new_folder, color: Color(0xFF8D6E63)),
+                title: const Text("Create New Folder", style: TextStyle(fontWeight: FontWeight.w600)),
+                tileColor: Colors.blue.withOpacity(0.05),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _showCreateFolderWhileSharingDialog(url: url, caption: caption);
+                },
+              ),
+              const SizedBox(height: 16),
               const Text("All Folders:", style: TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               FutureBuilder<List<Map<String, dynamic>>>(
@@ -2129,34 +2135,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             leading: const Icon(Icons.folder, color: Color(0xFF6EC1FF)),
                             title: Text(folder['name']),
                             onTap: () async {
-                              await _saveLinkToFolder(folder['id'], url, overrideTitle: caption);
-                              if (!mounted) return;
                               Navigator.pop(context);
-                              
-                              _sharedUrl = null;
-                              _sharedCaption = null;
-                              _isFromShare = false;
-                              try {
-                                const MethodChannel('share_receiver').invokeMethod('clearSharedText');
-                              } catch (_) {}
-                              
-                              // Redirect to source app
-                              SystemNavigator.pop();
+                              _showEditTitleAndSaveDialog(folderId: folder['id'], url: url, initialCaption: caption);
                             },
                           );
                         }).toList(),
                       ),
                     ),
                   );
-                },
-              ),
-              const Divider(),
-              ListTile(
-                leading: const Icon(Icons.create_new_folder, color: Color(0xFF8D6E63)),
-                title: const Text("Create New Folder"),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showCreateFolderWhileSharingDialog();
                 },
               ),
                 ],
@@ -2516,10 +2502,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Link saved!'), duration: Duration(seconds: 1)),
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          useRootNavigator: true,
+          builder: (BuildContext dialogContext) {
+            return Center(
+              child: Material(
+                type: MaterialType.transparency,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                  margin: const EdgeInsets.symmetric(horizontal: 40),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.85),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_circle_outline, color: Colors.greenAccent, size: 56),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Your video has been saved successfully!',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         );
+        
+        await Future.delayed(const Duration(milliseconds: 1500));
+        
+        if (mounted) {
+          Navigator.of(context, rootNavigator: true).pop();
+        }
       }
     } catch (e) {
       AppLogger.error('Error saving link', error: e, tag: 'Links');
@@ -2571,7 +2591,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     SystemNavigator.pop();
   }
 
-  Future<void> _showCreateFolderWhileSharingDialog() async {
+  Future<void> _showCreateFolderWhileSharingDialog({required String url, String? caption}) async {
     final TextEditingController folderNameController = TextEditingController();
 
     return showDialog(
@@ -2599,7 +2619,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Link to save: $_sharedUrl',
+                  'Link to save: $url',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12),
@@ -2613,11 +2633,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: const Text('CANCEL'),
               onPressed: () {
                 Navigator.pop(context);
-                _showSaveLinkDialog(); // Return to previous dialog
+                _showSaveLinkDialog(url: url, caption: caption); // Return to previous dialog
               },
             ),
             TextButton(
-              child: const Text('CREATE & SAVE'),
+              child: const Text('CREATE & CONTINUE'),
               onPressed: () async {
                 final folderName = folderNameController.text.trim();
                 final mappedUserId = await _getMappedUserId();
@@ -2631,24 +2651,102 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
                     final newFolderId = newFolder['id'];
 
-                    await _saveLinkToFolder(newFolderId, _sharedUrl!, overrideTitle: _sharedCaption);
-
                     Navigator.pop(context);
-                    _sharedUrl = null;
-                    _sharedCaption = null;
-                    _isFromShare = false;
-                    // Clear shared text only after user interaction
-                    try {
-                      const MethodChannel('share_receiver').invokeMethod('clearSharedText');
-                    } catch (_) {}
-                    SystemNavigator.pop();
+                    _showEditTitleAndSaveDialog(folderId: newFolderId, url: url, initialCaption: caption);
                   } catch (e) {
-                    AppLogger.error('Error creating folder and saving link', error: e, tag: 'Folders');
+                    AppLogger.error('Error creating folder', error: e, tag: 'Folders');
                   }
                 }
               },
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showEditTitleAndSaveDialog({
+    required int folderId,
+    required String url,
+    required String? initialCaption,
+  }) async {
+    final TextEditingController titleController = TextEditingController(text: initialCaption ?? '');
+    bool isLoadingMetadata = true;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            if (isLoadingMetadata) {
+              isLoadingMetadata = false;
+              _fetchUrlMetadata(_ensureHttpScheme(url)).then((metadata) {
+                if (context.mounted) {
+                  setState(() {
+                    if (titleController.text.isEmpty || titleController.text == (initialCaption ?? '')) {
+                      titleController.text = metadata['title'] ?? titleController.text;
+                    }
+                  });
+                }
+              }).catchError((_) {});
+            }
+
+            return AlertDialog(
+              title: const Text('Edit Title', style: TextStyle(fontWeight: FontWeight.bold)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                   Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.grey[100],
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(url, style: const TextStyle(fontSize: 12, color: Colors.black54), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: titleController,
+                    decoration: const InputDecoration(
+                      labelText: 'Title',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLines: 3,
+                    minLines: 1,
+                    autofocus: true,
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    _sharedUrl = null;
+                    _sharedCaption = null;
+                    _isFromShare = false;
+                    try { const MethodChannel('share_receiver').invokeMethod('clearSharedText'); } catch (_) {}
+                    SystemNavigator.pop();
+                  },
+                  child: const Text('CANCEL'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(dialogContext);
+                    await _saveLinkToFolder(folderId, url, overrideTitle: titleController.text.trim());
+                    _sharedUrl = null;
+                    _sharedCaption = null;
+                    _isFromShare = false;
+                    try { const MethodChannel('share_receiver').invokeMethod('clearSharedText'); } catch (_) {}
+                    SystemNavigator.pop();
+                  },
+                  child: const Text('SAVE'),
+                ),
+              ],
+            );
+          },
         );
       },
     );

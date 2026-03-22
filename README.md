@@ -20,7 +20,7 @@ A Flutter application for organizing and saving links from social media with AI-
 - Supabase project
 - Google Cloud project (for Gemini AI)
 
-## Setup Instructions
+## Setup Instructions    
 
 ### 1. Clone the Repository
 
